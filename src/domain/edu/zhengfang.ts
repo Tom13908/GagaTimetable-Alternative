@@ -40,6 +40,20 @@ export function guessTerm(now = new Date()): ZfTerm {
 }
 
 /**
+ * 自动更新该查哪个学期：先信导入时记下的那个（同一学年才用），再按月份推断。
+ * 数组里的 null 表示「让原生读课表页的默认学期」——只在完全不知道学期时才这样。
+ * <p>
+ * 不能先信课表页：学校会在选课期间把默认学期切到下一学期，那个学期往往还没排课，
+ * 照它查只会拿到空课表（实测 2026-12：页面选第 2 学期 → kbList 为空，第 1 学期有 23 条）。
+ */
+export function termCandidates(stored?: ZfTerm | null, now = new Date()): (ZfTerm | null)[] {
+  const guess = guessTerm(now)
+  const kept = stored && stored.xnm === guess.xnm ? stored : null
+  if (kept && kept.xqm === guess.xqm) return [kept]
+  return [kept, guess]
+}
+
+/**
  * 正方周次串 → 引擎周次表达式。每段的单双周只作用于本段，所以逐段解析后合成显式周列表；
  * 无法解析的段原样丢弃并计入 error 便于诊断。
  */

@@ -13,7 +13,7 @@ import type { RuleManifest } from '../domain/rules'
 import type { Semester } from '../domain/types'
 import type { School } from '../domain/edu/schools'
 import { detectSystem, isTimetablePage } from '../domain/edu/systems'
-import { parseZfKbList, termLabel, type ZfKb, type ZfTerm } from '../domain/edu/zhengfang'
+import { parseZfKbList, termCandidates, termLabel, type ZfKb, type ZfTerm } from '../domain/edu/zhengfang'
 import { parseHtml } from '../domain/importers/html'
 import { normalize, type NormalizedCourse, type RuleOutput } from '../domain/importer'
 import { uid } from '../domain/store'
@@ -273,22 +273,64 @@ function commit(s: EduSync, out: RuleOutput, sem: Semester, t0: number): SyncOut
   return finish(s, 'ok', undefined, changes)
 }
 
-/** 有账号密码的正方：原路重跑一次直连，不碰 WebView 会话 */
+/** 接口返回里的排课条数；没有 kbList 字段返回 null（说明回的不是课表） */
+function kbRows(input: unknown): number | null {
+  const list = Array.isArray(input) ? input : (input as { kbList?: unknown } | null)?.kbList
+  return Array.isArray(list) ? list.length : null
+}
+
+/** 有账号密码的正方：原路重跑一次直连，不碰 WebView 会话。
+ *  学期按「导入时记下的 → 按月份推断」顺序试：学校会在选课期间把课表页的默认学期
+ *  切到下一学期，那个学期往往还没排课，照它查只会拿到空课表。 */
 async function syncDirect(s: EduSync, sem: Semester, t0: number): Promise<SyncOutcome> {
-  let r: ZfFetchResult
-  try {
-    r = await zfFetch(s.school.url, s.user, s.password)
-  } catch (e) {
-    return finish(s, zfNeedsHuman(e) ? 'expired' : 'error', e instanceof Error ? e.message : undefined)
+  const wanted = termCandidates(s.term)
+
+  const tried = new Set<string>()
+  const names: string[] = []
+
+  for (const want of wanted) {
+    const key = want ? `${want.xnm}/${want.xqm}` : 'auto'
+    if (tried.has(key)) continue
+    tried.add(key)
+
+    let r: ZfFetchResult
+    try {
+      r = await zfFetch(s.school.url, s.user, s.password, false, want ?? undefined)
+    } catch (e) {
+      return finish(s, zfNeedsHuman(e) ? 'expired' : 'error', e instanceof Error ? e.message : undefined)
+    }
+
+    const used: ZfTerm = { xnm: r.xnm, xqm: r.xqm }
+    tried.add(`${used.xnm}/${used.xqm}`)
+    const label = termLabel(used)
+    if (!names.includes(label)) names.push(label)
+
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(r.json)
+    } catch {
+      return finish(s, 'expired', '课表接口返回的不是 JSON，可能没登上')
+    }
+
+    const rows = kbRows(parsed)
+    if (rows === null) {
+      const keys = parsed && typeof parsed === 'object' ? Object.keys(parsed).slice(0, 6).join('、') : ''
+      return finish(s, 'error', `课表接口没有返回课表${keys ? `（只拿到 ${keys}）` : ''}`)
+    }
+
+    const out: RuleOutput = { ...parseZfKbList(parsed), semester: { name: label } }
+    if (out.courses.length > 0) {
+      /* 下次直接用这次成功的学期，不必再试一遍 */
+      return commit({ ...s, term: used }, out, sem, t0)
+    }
+    if (rows > 0) {
+      const why = out.diagnostics.find((d) => d.level === 'error')?.message
+      return finish(s, 'error', why ? `课表有 ${rows} 条，但都没能解析：${why}` : `课表有 ${rows} 条，但都没能解析`)
+    }
   }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(r.json)
-  } catch {
-    return finish(s, 'expired', '课表接口返回的不是 JSON，可能没登上')
-  }
-  const out: RuleOutput = { ...parseZfKbList(parsed), semester: { name: termLabel({ xnm: r.xnm, xqm: r.xqm }) } }
-  return commit(s, out, sem, t0)
+
+  const where = names.length ? `${names.join('、')}都没有课程` : '课表接口没有返回课程'
+  return finish(s, 'error', `${where}，可能还没排课`)
 }
 
 async function doSync(): Promise<SyncOutcome> {
@@ -314,18 +356,27 @@ async function doSync(): Promise<SyncOutcome> {
     if (!isTimetablePage(sys, nav.url, nav.title)) return finish(s, 'expired')
 
     let out: RuleOutput
+    let used: ZfTerm | null = null
     if (sys === 'zhengfang_new' && s.term) {
-      let list: ZfKb[]
-      try {
-        list = await edu.bgZfFetch(s.term.xnm, s.term.xqm)
-      } catch (e) {
-        return finish(s, looksExpired(e) ? 'expired' : 'error', e instanceof Error ? e.message : undefined)
+      const candidates = termCandidates(s.term).filter((t): t is ZfTerm => !!t)
+      let list: ZfKb[] = []
+      for (const t of candidates) {
+        try {
+          list = await edu.bgZfFetch(t.xnm, t.xqm)
+        } catch (e) {
+          return finish(s, looksExpired(e) ? 'expired' : 'error', e instanceof Error ? e.message : undefined)
+        }
+        if (list.length > 0) {
+          used = t
+          break
+        }
       }
-      out = { ...parseZfKbList(list), semester: { name: termLabel(s.term) } }
+      if (!used) return finish(s, 'error', `${candidates.map(termLabel).join('、')}都没有课程，可能还没排课`)
+      out = { ...parseZfKbList(list), semester: { name: termLabel(used) } }
     } else {
       out = parseHtml(await edu.bgPageHtml(), { mode: 'grid' })
     }
-    return commit(s, out, sem, t0)
+    return commit(used ? { ...s, term: used } : s, out, sem, t0)
   } catch (e) {
     return finish(s, 'error', e instanceof Error ? e.message : undefined)
   } finally {

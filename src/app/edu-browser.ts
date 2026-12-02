@@ -97,7 +97,7 @@ const NEEDS_HUMAN = new Set(['bad_credentials', 'account_locked', 'captcha_requi
 export const zfNeedsHuman = (e: unknown): boolean => NEEDS_HUMAN.has((e as ZfFail)?.code ?? '')
 
 interface TtZfPlugin {
-  fetch(o: { url: string; user: string; password: string; insecure?: boolean }): Promise<ZfFetchResult>
+  fetch(o: { url: string; user: string; password: string; insecure?: boolean; xnm?: string; xqm?: string }): Promise<ZfFetchResult>
 }
 
 const TtZf = registerPlugin<TtZfPlugin>('TtZf')
@@ -105,8 +105,11 @@ const TtZf = registerPlugin<TtZfPlugin>('TtZf')
 /** 原生插件只在应用内存在 */
 export const zfLoginAvailable = () => Capacitor.getPlatform() === 'android'
 
-export const zfFetch = (url: string, user: string, password: string, insecure = false): Promise<ZfFetchResult> =>
-  TtZf.fetch({ url, user, password, insecure })
+/** term 给了就查这个学期；不给则用课表页上默认选中的那个 */
+export const zfFetch = (url: string, user: string, password: string, insecure = false, term?: { xnm: string; xqm: string }): Promise<ZfFetchResult> =>
+  TtZf.fetch(term
+    ? { url, user, password, insecure, xnm: term.xnm, xqm: term.xqm }
+    : { url, user, password, insecure })
 
 export const nativeEdu = () => Capacitor.getPlatform() === 'android'
 

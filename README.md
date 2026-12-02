@@ -12,7 +12,7 @@
 <a href="https://github.com/Tom13908/GagaTimetable-Alternative/releases/latest/download/GagaTimetable-Alternative-android.apk"><img src="docs/download-android.svg" alt="Download for Android" /></a>
 </p>
 
-<p><sub>Android 7.0+ · v0.1 · <a href="https://github.com/Tom13908/GagaTimetable-Alternative/releases">全部版本</a></sub></p>
+<p><sub>Android 7.0+ · v0.1.1 · <a href="https://github.com/Tom13908/GagaTimetable-Alternative/releases">全部版本</a></sub></p>
 
 </div>
 

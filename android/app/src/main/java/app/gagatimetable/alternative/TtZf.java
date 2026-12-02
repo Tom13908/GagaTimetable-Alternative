@@ -108,11 +108,15 @@ public class TtZf extends Plugin {
         final String user = call.getString("user", "");
         final String password = call.getString("password", "");
         final boolean insecure = Boolean.TRUE.equals(call.getBoolean("insecure", false));
+        // 指定学期：不传就按课表页上选中的那个。学校会在选课期间把默认学期切到下一学期，
+        // 那个学期往往还没排课，照它查只会拿到空课表。
+        final String xnm = call.getString("xnm", null);
+        final String xqm = call.getString("xqm", null);
 
         // 网络与 RSA 都不该占主线程；PluginCall 的 resolve/reject 允许从任意线程调。
         new Thread(() -> {
             try {
-                JSObject res = new Session(rawUrl, user, password, insecure).run();
+                JSObject res = new Session(rawUrl, user, password, insecure, xnm, xqm).run();
                 call.resolve(res);
             } catch (ZfError e) {
                 JSObject data = new JSObject();
@@ -153,6 +157,9 @@ public class TtZf extends Plugin {
         private final String user;
         private final String password;
         private final boolean insecure;
+        /** 非空时直接用这个学期，不读课表页的默认选中项 */
+        private final String forcedXnm;
+        private final String forcedXqm;
 
         /** 会话 cookie。正方靠 JSESSIONID 维持登录态，全部 Set-Cookie 都存下来。 */
         private final Map<String, String> cookies = new LinkedHashMap<>();
@@ -163,11 +170,13 @@ public class TtZf extends Plugin {
 
         private String base;
 
-        Session(String rawUrl, String user, String password, boolean insecure) {
+        Session(String rawUrl, String user, String password, boolean insecure, String forcedXnm, String forcedXqm) {
             this.rawUrl = rawUrl;
             this.user = user;
             this.password = password;
             this.insecure = insecure;
+            this.forcedXnm = forcedXnm;
+            this.forcedXqm = forcedXqm;
         }
 
         JSObject run() throws ZfError {
@@ -552,7 +561,8 @@ public class TtZf extends Plugin {
 
         /**
          * 课表接口要 xnm + xqm 两个参数（如 2026 / 3）。
-         * 取法：拉课表页，读它自己标了 selected 的下拉项——那就是学校认定的当前学期。
+         * <p>
+         * 调用方指定了学期就用指定的；否则拉课表页，读它自己标了 selected 的下拉项。
          * 读不到再按当前月份猜一个，猜的结果在返回里标出来，界面上要如实说明。
          * <p>
          * 课表页必须在 query 里带 gnmkdm，缺了或值不对会直接 HTTP 500。不同学校取值不同，逐个试。
@@ -584,6 +594,10 @@ public class TtZf extends Plugin {
 
             if (page == null) {
                 throw serverSide("课表页", last);
+            }
+
+            if (forcedXnm != null && !forcedXnm.isEmpty() && forcedXqm != null && !forcedXqm.isEmpty()) {
+                return new Term(forcedXnm, forcedXqm, false, menuId);
             }
 
             String year = selectedOption(page.body, "xnm");

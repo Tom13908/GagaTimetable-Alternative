@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { guessTerm, parseJcs, parseZfKbList, termLabel, zcdToWeeks } from '../edu/zhengfang'
+import { guessTerm, parseJcs, parseZfKbList, termCandidates, termLabel, zcdToWeeks } from '../edu/zhengfang'
 import { detectSystem, hostOf, isTimetablePage, scrubUrl } from '../edu/systems'
 import { schoolByUrl, schoolCount, searchSchools, urlFromQuery } from '../edu/schools'
 import { wrapRun, zfTermOptions } from '../edu/scripts'
@@ -66,6 +66,21 @@ describe('正方新版课表解析', () => {
     expect(guessTerm(new Date(2026, 8, 6))).toEqual({ xnm: '2026', xqm: '3' })
     expect(guessTerm(new Date(2026, 2, 1))).toEqual({ xnm: '2025', xqm: '12' })
     expect(guessTerm(new Date(2026, 0, 10))).toEqual({ xnm: '2025', xqm: '3' })
+  })
+
+  it('自动更新查哪个学期：导入记录优先，课表页默认只在没记录时才用', () => {
+    const dec = new Date(2026, 11, 2)
+    // 导入时记下第 1 学期 → 只查它，绝不去查页面默认的第 2 学期
+    expect(termCandidates({ xnm: '2026', xqm: '3' }, dec)).toEqual([{ xnm: '2026', xqm: '3' }])
+    // 没记录 → 先让原生读页面，空了再按月份推断
+    expect(termCandidates(undefined, dec)).toEqual([null, { xnm: '2026', xqm: '3' }])
+    // 隔年的旧记录不采用
+    expect(termCandidates({ xnm: '2025', xqm: '12' }, dec)).toEqual([null, { xnm: '2026', xqm: '3' }])
+    // 记录就是第 2 学期 → 先查它，空了再查第 1 学期
+    expect(termCandidates({ xnm: '2026', xqm: '12' }, dec)).toEqual([
+      { xnm: '2026', xqm: '12' },
+      { xnm: '2026', xqm: '3' },
+    ])
   })
 
   it('课表页下拉 → 当前与上一学年的学期', () => {
